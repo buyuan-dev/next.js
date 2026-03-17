@@ -287,8 +287,10 @@ jobs:
           # - zig linker with portable glibc is avoided as it has known issues with static tls + node.js + multi threaded
           #   environment.
           BUILD_SCRIPT: |
-            # Clear any env vars baked into the docker image
-            unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
+            # Musl builds: clear GNU-specific env vars baked into the Debian image
+            if [ "${{ matrix.abi }}" = "musl" ]; then
+              unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
+            fi
 
             apt-get update
             apt-get install -y pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
