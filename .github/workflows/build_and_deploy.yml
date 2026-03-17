@@ -5,7 +5,7 @@ on:
   push:
     # Don't run when tags or graphite base branches are pushed
     branches-ignore:
-      - 'graphite-base/**'
+      - "graphite-base/**"
   # we need the preview tarball for deploy tests
   pull_request:
     types: [opened, synchronize]
@@ -20,12 +20,12 @@ concurrency:
 env:
   NAPI_CLI_VERSION: 2.18.4
   TURBO_VERSION: 2.8.11
-  # --env-mode loose is a breaking change required with turbo 2.x since Strict mode is now the default                                                                                                                                 
-  # TODO: we should add the relevant envs later to to switch to strict mode                                                                                                                                                     
-  TURBO_ARGS: '-v --env-mode loose --remote-cache-timeout 90 --summarize'
+  # --env-mode loose is a breaking change required with turbo 2.x since Strict mode is now the default
+  # TODO: we should add the relevant envs later to to switch to strict mode
+  TURBO_ARGS: "-v --env-mode loose --remote-cache-timeout 90 --summarize"
   NODE_LTS_VERSION: 20
-  TURBO_TEAM: 'vercel'
-  TURBO_CACHE: 'remote:rw'
+  TURBO_TEAM: "vercel"
+  TURBO_CACHE: "remote:rw"
   # Without this environment variable, rust-lld will fail because some dependencies defaults to newer version of macOS by default.
   #
   # See https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html#os-version for more details
@@ -266,8 +266,8 @@ jobs:
         if: ${{ matrix.os != 'windows' }}
         uses: ijjk/rust-cache@turbo-cache-v1.0.9
         with:
-          save-if: 'true'
-          cache-provider: 'turbo'
+          save-if: "true"
+          cache-provider: "turbo"
           shared-key: build-${{ matrix.target }}-${{ hashFiles('.cargo/config.toml') }}
 
       - name: Set RUSTFLAGS for docker builds
@@ -353,7 +353,7 @@ jobs:
         if: ${{ matrix.docker && steps.build-exists.outputs.BUILD_EXISTS == 'no' }}
         run: pnpm dlx turbo@${TURBO_VERSION} run cache-build-native --force -- ${{ matrix.target }}
 
-      - name: 'Build'
+      - name: "Build"
         if: ${{ !matrix.docker }}
         run: |
           node -v
@@ -363,12 +363,12 @@ jobs:
             strip -x packages/next-swc/native/next-swc.*.node
           fi
 
-      - name: 'check build cache status'
+      - name: "check build cache status"
         id: check-did-build
         run: if [[ ! -z $(ls packages/next-swc/native) ]]; then echo "DID_BUILD=true" >> $GITHUB_OUTPUT; fi
 
       # Try to upload metrics for Turbopack to datadog's CI pipeline execution
-      - name: 'Collect turbopack build metrics'
+      - name: "Collect turbopack build metrics"
         id: check-turbopack-bytesize
         if: ${{ steps.check-did-build.outputs.DID_BUILD == 'true' }}
         continue-on-error: true
@@ -414,10 +414,10 @@ jobs:
         target: [web, nodejs]
 
     runs-on:
-      - 'self-hosted'
-      - 'linux'
-      - 'x64'
-      - 'metal'
+      - "self-hosted"
+      - "linux"
+      - "x64"
+      - "metal"
 
     steps:
       - uses: actions/checkout@v6
@@ -638,7 +638,7 @@ jobs:
           DEPLOY_ENVIRONMENT: production
 
   buildPassed:
-    needs: ['deploy-target', 'build', 'build-wasm', 'build-native']
+    needs: ["deploy-target", "build", "build-wasm", "build-native"]
     if: ${{ always() && needs.deploy-target.outputs.value != '' }}
     # Coupled with retry logic in retry_test.yml
     name: thank you, build
