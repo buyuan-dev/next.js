@@ -30,6 +30,9 @@ env:
   #
   # See https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html#os-version for more details
   MACOSX_DEPLOYMENT_TARGET: 11.0
+  # Run GitHub Actions JS with Node.js 24 to avoid deprecation warnings
+  # (needed until actions/checkout, actions/setup-node, etc. all default to node24)
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   deploy-target:
@@ -389,6 +392,7 @@ jobs:
           path: packages/next-swc/native/next-swc.*.node
 
       - name: Upload turbo summary artifact
+        if: ${{ !matrix.docker }}
         uses: actions/upload-artifact@v6
         with:
           name: turbo-run-summary-${{ matrix.target }}
