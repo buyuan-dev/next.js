@@ -205,7 +205,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.generate-native-matrix.outputs.matrix) }}
 
-    name: stable - ${{ matrix.target }} - node@16
+    name: stable - ${{ matrix.target }} - node@${{ env.NODE_LTS_VERSION }}
     runs-on: ${{ fromJSON(matrix.host) }}
     timeout-minutes: 45
     steps:
@@ -318,6 +318,7 @@ jobs:
               export JEMALLOC_SYS_WITH_LG_PAGE=16
             fi
 
+            node -v
             rustup show
             rustup target add ${{ matrix.target }}
             npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
@@ -345,6 +346,7 @@ jobs:
       - name: 'Build'
         if: ${{ !matrix.docker }}
         run: |
+          node -v
           npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
           pnpm dlx turbo@${TURBO_VERSION} run ${{ matrix.build_task }} ${TURBO_ARGS} -- --target ${{ matrix.target }}
           if [ "${{ matrix.os }}" != "windows" ]; then
