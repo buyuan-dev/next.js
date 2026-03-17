@@ -5,48 +5,58 @@ TURBO_PNPM_WORKSPACE_DIR = { value = "", relative = true }
 [alias]
 xtask = "run --package xtask --"
 
-# Always-matching target section. Cargo merges rustflags from multiple
-# matching [target] sections, but [target] and [build] are mutually
-# exclusive. This ensures common flags apply to every target without duplication.
+# Always-matching target section. Cargo merges rustflags from multiple matching
+# [target] sections, but [target] and [build] sections are mutually exclusive.
+# Using cfg(true) (RFC 3695) ensures common flags apply to every target without
+# having to duplicate them in each target-specific section.
 # https://doc.rust-lang.org/cargo/reference/config.html#buildrustflags
 # https://rust-lang.github.io/rfcs/3695-cfg-boolean-literals.html
 [target.'cfg(true)']
 rustflags = [
+  # Enable tokio's unstable APIs (required by turbopack's use of tokio internals)
   "--cfg=tokio_unstable",
+  # Share monomorphized generics across crates to reduce code duplication and
+  # improve compile times at the cost of slightly larger binaries.
   "-Zshare-generics=y",
+  # Use up to 8 threads in the rustc frontend for parallel parsing/expansion.
+  # https://blog.rust-lang.org/2023/11/09/parallel-rustc.html
   "-Zthreads=8",
+  # Unlock nightly-only options
+  "-Zunstable-options",
 ]
 
+# Windows: statically link the CRT and use rust-lld for fast linking.
 [target.'cfg(windows)']
 linker = "rust-lld"
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-Ctarget-feature=+crt-static"]
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))']
-rustflags = [
-  "-Zunstable-options",
-  "-Clinker-flavor=gnu-lld-cc",
-  "-Clink-self-contained=+linker",
-]
+# Linux/GNU: rust-lld is the default linker on x86_64-unknown-linux-gnu since
+# Rust 1.90 (nightly since May 2024), so no explicit linker flags are needed.
+# https://blog.rust-lang.org/2025/09/01/rust-lld-on-1.90.0-stable/
 
+# Musl targets: disable static CRT linking (we produce dynamic .node shared
+# libraries, not static binaries).
+[target.'cfg(all(target_os = "linux", target_env = "musl"))']
+linker = "rust-lld"
+rustflags = ["-Ctarget-feature=-crt-static"]
+
+# aarch64-musl: cross-compiled from x86_64, so self-contained rust-lld won't
+# work (it would resolve to the host sysroot). Instead, use the musl cross-
+# compiler as the linker and tell it to use lld for the actual linking.
 [target.aarch64-unknown-linux-musl]
 linker = "aarch64-linux-musl-gcc"
 rustflags = [
-  "-Ctarget-feature=-crt-static",
+  # Link libgcc (needed for unwinding support in musl cross-compilation)
   "-Clink-arg=-lgcc",
+  # Tell the gcc linker driver to use lld for fast linking
   "-Clink-arg=-fuse-ld=lld",
 ]
 
-[target.x86_64-unknown-linux-musl]
-rustflags = [
-  "-Ctarget-feature=-crt-static",
-  "-Zunstable-options",
-  "-Clinker-flavor=gnu-lld-cc",
-  "-Clink-self-contained=+linker",
-]
-
+# armv7: cross-compiled, needs explicit cross-linker.
 [target.armv7-unknown-linux-gnueabihf]
 linker = "arm-linux-gnueabihf-gcc"
 
+# WASM: configure getrandom to use the wasm_js backend (Math.random / crypto).
 [target.wasm32-unknown-unknown]
 rustflags = [
   "--cfg", "getrandom_backend=\"wasm_js\"",

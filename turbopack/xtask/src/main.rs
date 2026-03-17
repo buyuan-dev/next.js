@@ -113,15 +113,51 @@ fn print_rustflags(target: &str) -> Result<()> {
     // With RUSTC_WRAPPER, cargo passes flags as CLI args (not CARGO_ENCODED_RUSTFLAGS).
     // The wrapper prints ALL args to stderr with a known prefix so we can extract
     // the flags that cargo appended beyond rustc's own args.
+    //
+    // For -vV queries: forward directly to real rustc.
+    // For --print=* probes: forward to real rustc but strip rustflags (they're
+    //   irrelevant for --print=file-names and can cause errors, e.g.
+    //   -Clink-self-contained=+linker requires -Zunstable-options).
+    // For actual compilation: capture all args and abort.
     let wrapper_path = tmp_dir.join("rustc-wrapper.sh");
     let marker = "XTASK_ARGS:";
     {
         let mut f = std::fs::File::create(&wrapper_path)?;
         write!(
             f,
-            "#!/bin/sh\nRUSTC=\"$1\"; shift\nfor arg in \"$@\"; do\ncase \"$arg\" \
-             in\n-vV|--print=*) exec \"$RUSTC\" \"$@\" ;;\nesac\ndone\nprintf '{marker}%s\\n' \
-             \"$*\" >&2\nexit 1\n",
+            r#"#!/bin/sh
+RUSTC="$1"; shift
+# Check if this is a -vV or --print= query
+IS_PROBE=0
+IS_VV=0
+for arg in "$@"; do
+  case "$arg" in
+    -vV) IS_VV=1 ;;
+    --print=*) IS_PROBE=1 ;;
+  esac
+done
+# Forward -vV directly
+if [ "$IS_VV" = "1" ]; then
+  exec "$RUSTC" "$@"
+fi
+# For --print= probes, forward to real rustc but strip resolved rustflags.
+# Cargo appends rustflags to probe commands which can cause errors (e.g.
+# -Clink-self-contained=+linker requires -Zunstable-options). The rustflags
+# are irrelevant for probes, so we strip -C/-Z/--cfg flags.
+if [ "$IS_PROBE" = "1" ]; then
+  ARGS=""
+  for arg in "$@"; do
+    case "$arg" in
+      -C*|-Z*|--cfg|--cfg=*) continue ;;
+    esac
+    ARGS="$ARGS $arg"
+  done
+  exec $RUSTC $ARGS
+fi
+# Actual compilation: capture args and abort
+printf '{marker}%s\n' "$*" >&2
+exit 1
+"#,
         )?;
     }
     #[cfg(unix)]
