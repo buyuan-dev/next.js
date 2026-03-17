@@ -260,7 +260,7 @@ jobs:
       - name: Set RUSTFLAGS for docker builds
         if: ${{ matrix.docker }}
         run: |
-          RUSTFLAGS=$(grep '^${{ matrix.target }}:' .github/rustflags.yml | sed "s/.*: '\\(.*\\)'/\\1/")
+          RUSTFLAGS=$(cargo xtask print-rustflags --target ${{ matrix.target }})
           echo "RUSTFLAGS=$RUSTFLAGS" >> $GITHUB_ENV
 
       - name: Clear native build
