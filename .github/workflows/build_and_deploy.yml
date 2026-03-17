@@ -225,6 +225,12 @@ jobs:
       - name: tune mac network
         run: sudo sysctl -w net.link.generic.system.hwcksum_tx=0 && sudo sysctl -w net.link.generic.system.hwcksum_rx=0
         if: ${{ matrix.host == 'macos-latest' }}
+      # Enable long paths on Windows to avoid MAX_PATH (260 char) errors
+      # with deeply nested node_modules/.pnpm paths
+      - name: Enable git long paths
+        if: ${{ matrix.os == 'windows' }}
+        run: git config --system core.longpaths true
+
       # we use checkout here instead of the build cache since
       # it can fail to restore in different OS'
       - uses: actions/checkout@v6
@@ -257,6 +263,7 @@ jobs:
         run: node scripts/normalize-version-bump.js
 
       - name: Cache on ${{ github.ref_name }}
+        if: ${{ matrix.os != 'windows' }}
         uses: ijjk/rust-cache@turbo-cache-v1.0.9
         with:
           save-if: 'true'
