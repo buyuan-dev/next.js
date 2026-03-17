@@ -130,11 +130,73 @@ jobs:
           path: ./*
           key: ${{ github.sha }}-${{ github.run_number }}-${{ github.run_attempt}}
 
+  # Generate the build matrix for native binaries using mmm-matrix.
+  # Matrix dimensions: os (mac/windows/linux), arch (x86_64/aarch64), variant (gnu/musl, linux-only).
+  # For automated-preview, only build linux/x86_64/gnu (the target we run automated tests against).
+  generate-native-matrix:
+    if: ${{ needs.deploy-target.outputs.value != 'skipped' }}
+    needs:
+      - deploy-target
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: mmastrac/mmm-matrix@v1
+        id: matrix
+        with:
+          config: |
+            deployTarget: ${{ needs.deploy-target.outputs.value }}
+          input: |
+            $if: "config.deployTarget != 'automated-preview' || (this.target == 'x86_64-unknown-linux-gnu')"
+            target:
+              $dynamic: "`${this.arch}-${this.vendor}-${this.sys}${this.abi ? '-' + this.abi : ''}`"
+            os:
+              mac:
+                host: "['self-hosted', 'macos', 'arm64']"
+                build_task: build-native-release
+                arch: [x86_64, aarch64]
+                vendor: apple
+                sys: darwin
+              windows:
+                host: "['self-hosted', 'windows', 'x64']"
+                build_task: build-native-release
+                vendor: pc
+                sys: windows
+                arch:
+                  - x86_64
+                  - $value: aarch64
+                    build_task: build-native-no-plugin-release
+              linux:
+                host: "['self-hosted', 'linux', 'x64', 'metal']"
+                build_task: build-native-release
+                arch: [x86_64, aarch64]
+                vendor: unknown
+                sys: linux
+                abi:
+                  gnu:
+                    verify_cmd: "objdump -T native/next-swc.*.node | grep GLIBC_"
+                    extra_apt_packages: "xz-utils"
+                    docker:
+                      $dynamic: "`ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-${this.arch === 'x86_64' ? 'x64' : 'aarch64'}`"
+                    cc:
+                      $dynamic: "this.arch === 'aarch64' ? '/usr/bin/clang' : ''"
+                    cflags:
+                      $dynamic: "this.arch === 'aarch64' ? '--target=aarch64-unknown-linux-gnu --sysroot=/usr/aarch64-unknown-linux-gnu' : ''"
+                  musl:
+                    docker: "ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian"
+                    extra_apt_packages:
+                      $dynamic: "this.arch === 'x86_64' ? 'musl-tools musl-dev' : ''"
+                    cc:
+                      $dynamic: "this.arch === 'x86_64' ? 'musl-gcc' : 'aarch64-linux-musl-gcc'"
+                    cxx:
+                      $dynamic: "this.arch === 'aarch64' ? 'aarch64-linux-musl-g++' : ''"
+
   # Build binaries for publishing
   build-native:
     if: ${{ needs.deploy-target.outputs.value != 'skipped' }}
     needs:
       - deploy-target
+      - generate-native-matrix
     defaults:
       run:
         shell: bash -leo pipefail {0}
@@ -142,185 +204,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        exclude:
-          # only build the binaries we run automated tests against
-          # linux GNU x64
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'aarch64-apple-darwin' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'aarch64-pc-windows-msvc' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'aarch64-unknown-linux-gnu' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'aarch64-unknown-linux-musl' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'x86_64-pc-windows-msvc' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'x86_64-unknown-linux-musl' }}
-          - settings:
-              target: ${{ needs.deploy-target.outputs.value == 'automated-preview' && 'x86_64-apple-darwin' }}
+        include: ${{ fromJSON(needs.generate-native-matrix.outputs.matrix) }}
 
-        settings:
-          - host:
-              - 'self-hosted'
-              - 'macos'
-              - 'arm64'
-
-            target: 'x86_64-apple-darwin'
-            build: |
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}" && corepack enable
-              pnpm dlx turbo@${TURBO_VERSION} run build-native-release ${TURBO_ARGS} -- --target x86_64-apple-darwin
-              strip -x packages/next-swc/native/next-swc.*.node
-
-          - host:
-              - 'self-hosted'
-              - 'macos'
-              - 'arm64'
-
-            target: 'aarch64-apple-darwin'
-            build: |
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}" && corepack enable
-              pnpm dlx turbo@${TURBO_VERSION} run build-native-release ${TURBO_ARGS} -- --target aarch64-apple-darwin
-              strip -x packages/next-swc/native/next-swc.*.node
-
-          - host:
-              - 'self-hosted'
-              - 'windows'
-              - 'x64'
-
-            build: |
-              corepack enable
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              pnpm dlx turbo@${TURBO_VERSION} run build-native-release ${TURBO_ARGS} -- --target x86_64-pc-windows-msvc
-            target: 'x86_64-pc-windows-msvc'
-
-          - host:
-              - 'self-hosted'
-              - 'windows'
-              - 'x64'
-
-            target: 'aarch64-pc-windows-msvc'
-            build: |
-              corepack enable
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              pnpm dlx turbo@${TURBO_VERSION} run build-native-no-plugin-release ${TURBO_ARGS} -- --target aarch64-pc-windows-msvc
-
-          - host:
-              - 'self-hosted'
-              - 'linux'
-              - 'x64'
-              - 'metal'
-
-            target: 'x86_64-unknown-linux-gnu'
-            # [NOTE] If you want to update / modify build steps, check these things:
-            # - We use docker images to pin the glibc version to link against,
-            #   even if host target is identical to the container image (i.e host: x64-linux, image: x64-linux)
-            # - After build `objdump -T` prints out the glibc version next-swc is linked against,
-            #   to ensure it did not change unexpectedly if docker image, or other dependency changed
-            # - zig linker with portable glibc is avoided as it has known issues with static tls + node.js + multi threaded
-            #   environment.
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-x64
-            build: |
-              apt update
-              apt install -y pkg-config xz-utils dav1d libdav1d-dev
-              rustup show
-              rustup target add x86_64-unknown-linux-gnu
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              unset CC_x86_64_unknown_linux_gnu && unset CC
-              cd packages/next-swc
-              npm run build-native-release -- --target x86_64-unknown-linux-gnu
-              strip native/next-swc.*.node
-              objdump -T native/next-swc.*.node | grep GLIBC_
-
-          - host:
-              - 'self-hosted'
-              - 'linux'
-              - 'x64'
-              - 'metal'
-
-            target: 'x86_64-unknown-linux-musl'
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian
-            build: |
-              # Clear GNU-specific env vars baked into the Debian image
-              unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
-              apt-get update
-              apt-get install -y --no-install-recommends musl-tools musl-dev pkg-config dav1d libdav1d-dev
-              export CC_x86_64_unknown_linux_musl=musl-gcc
-              rustup show
-              rustup target add x86_64-unknown-linux-musl
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              cd packages/next-swc
-              npm run build-native-release -- --target x86_64-unknown-linux-musl
-              llvm-strip -x native/next-swc.*.node
-
-          - host:
-              - 'self-hosted'
-              - 'linux'
-              - 'x64'
-              - 'metal'
-
-            target: 'aarch64-unknown-linux-gnu'
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-aarch64
-            build: |
-              apt update
-              apt install -y pkg-config xz-utils dav1d libdav1d-dev
-              export JEMALLOC_SYS_WITH_LG_PAGE=16
-              rustup show
-              rustup target add aarch64-unknown-linux-gnu
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              export CC_aarch64_unknown_linux_gnu=/usr/bin/clang
-              export CFLAGS_aarch64_unknown_linux_gnu="--target=aarch64-unknown-linux-gnu --sysroot=/usr/aarch64-unknown-linux-gnu"
-              cd packages/next-swc
-              npm run build-native-release -- --target aarch64-unknown-linux-gnu
-              llvm-strip -x native/next-swc.*.node
-              objdump -T native/next-swc.*.node | grep GLIBC_
-
-          - host:
-              - 'self-hosted'
-              - 'linux'
-              - 'x64'
-              - 'metal'
-
-            target: 'aarch64-unknown-linux-musl'
-            docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian
-            build: |
-              # Clear GNU-specific env vars baked into the Debian image
-              unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
-              apt-get update
-              apt-get install -y --no-install-recommends pkg-config dav1d libdav1d-dev
-              # Install aarch64 musl cross-compilation toolchain (same as napi-rs Alpine image)
-              wget -qO- "https://github.com/napi-rs/napi-rs/releases/download/linux-musl-cross%4010/aarch64-linux-musl-cross.tgz" | tar xz -C /
-              export PATH="/aarch64-linux-musl-cross/bin:$PATH"
-              # -fuse-ld=lld makes gcc look for 'ld.lld' in its toolchain bin dir.
-              # Create the symlink so the cross-compiler finds host lld.
-              ln -sf /usr/bin/lld /aarch64-linux-musl-cross/aarch64-linux-musl/bin/ld.lld
-              export CC_aarch64_unknown_linux_musl=aarch64-linux-musl-gcc
-              export CXX_aarch64_unknown_linux_musl=aarch64-linux-musl-g++
-              export JEMALLOC_SYS_WITH_LG_PAGE=16
-              npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
-              rustup show
-              rustup target add aarch64-unknown-linux-musl
-              cd packages/next-swc
-              npm run build-native-release -- --target aarch64-unknown-linux-musl
-              llvm-strip -x native/next-swc.*.node
-
-    name: stable - ${{ matrix.settings.target }} - node@16
-    runs-on: ${{ matrix.settings.host }}
+    name: stable - ${{ matrix.target }} - node@16
+    runs-on: fromJSON(${{ matrix.host }})
     timeout-minutes: 45
     steps:
       # https://github.com/actions/virtual-environments/issues/1187
       - name: tune linux network
         run: sudo ethtool -K eth0 tx off rx off
-        if: ${{ matrix.settings.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' }}
       - name: tune linux network
         run: sudo ethtool -K eth0 tx off rx off
-        if: ${{ matrix.settings.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' }}
       - name: tune windows network
         run: Disable-NetAdapterChecksumOffload -Name * -TcpIPv4 -UdpIPv4 -TcpIPv6 -UdpIPv6
-        if: ${{ matrix.settings.host == 'windows-latest' }}
+        if: ${{ matrix.host == 'windows-latest' }}
       - name: tune mac network
         run: sudo sysctl -w net.link.generic.system.hwcksum_tx=0 && sudo sysctl -w net.link.generic.system.hwcksum_rx=0
-        if: ${{ matrix.settings.host == 'macos-latest' }}
+        if: ${{ matrix.host == 'macos-latest' }}
       # we use checkout here instead of the build cache since
       # it can fail to restore in different OS'
       - uses: actions/checkout@v4
@@ -331,7 +233,7 @@ jobs:
 
       - name: Setup node
         uses: actions/setup-node@v4
-        if: ${{ !matrix.settings.docker }}
+        if: ${{ !matrix.docker }}
         with:
           node-version: ${{ env.NODE_LTS_VERSION }}
           check-latest: true
@@ -345,26 +247,22 @@ jobs:
       - name: Install Rust
         uses: ./.github/actions/setup-rust
         with:
-          targets: ${{ matrix.settings.target }}
+          targets: ${{ matrix.target }}
 
       - name: normalize versions
         run: node scripts/normalize-version-bump.js
-
-      - name: Setup toolchain
-        run: ${{ matrix.settings.setup }}
-        if: ${{ matrix.settings.setup }}
 
       - name: Cache on ${{ github.ref_name }}
         uses: ijjk/rust-cache@turbo-cache-v1.0.9
         with:
           save-if: 'true'
           cache-provider: 'turbo'
-          shared-key: build-${{ matrix.settings.target }}-${{ hashFiles('.cargo/config.toml') }}
+          shared-key: build-${{ matrix.target }}-${{ hashFiles('.cargo/config.toml') }}
 
       - name: Set RUSTFLAGS for docker builds
-        if: ${{ matrix.settings.docker }}
+        if: ${{ matrix.docker }}
         run: |
-          RUSTFLAGS=$(grep '^${{ matrix.settings.target }}:' .github/rustflags.yml | sed "s/.*: '\\(.*\\)'/\\1/")
+          RUSTFLAGS=$(grep '^${{ matrix.target }}:' .github/rustflags.yml | sed "s/.*: '\\(.*\\)'/\\1/")
           echo "RUSTFLAGS=$RUSTFLAGS" >> $GITHUB_ENV
 
       - name: Clear native build
@@ -374,19 +272,56 @@ jobs:
       # as they are on an older Node.js version and have
       # issues with turbo caching
       - name: pull build cache
-        if: ${{ matrix.settings.docker }}
-        run: TURBO_VERSION=${TURBO_VERSION} node ./scripts/pull-turbo-cache.js ${{ matrix.settings.target }}
+        if: ${{ matrix.docker }}
+        run: TURBO_VERSION=${TURBO_VERSION} node ./scripts/pull-turbo-cache.js ${{ matrix.target }}
 
       - name: check build exists
-        if: ${{ matrix.settings.docker }}
+        if: ${{ matrix.docker }}
         run: if [ -f packages/next-swc/native/next-swc.*.node ]; then echo "BUILD_EXISTS=yes" >> $GITHUB_OUTPUT; else echo "BUILD_EXISTS=no" >> $GITHUB_OUTPUT; fi
         id: build-exists
 
       - name: Build in docker
-        if: ${{ matrix.settings.docker && steps.build-exists.outputs.BUILD_EXISTS == 'no' }}
+        if: ${{ matrix.docker && steps.build-exists.outputs.BUILD_EXISTS == 'no' }}
         env:
-          # put the command in an environment variable to avoid escaping issues
-          DOCKER_CMD: ${{ matrix.settings.build }}
+          # Single build script with if-blocks for per-variant dispatch.
+          # Notes:
+          # - zig linker with portable glibc is avoided as it has known issues with static tls + node.js + multi threaded
+          #   environment.
+          BUILD_SCRIPT: |
+            # Clear any env vars baked into the docker image
+            unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
+
+            apt-get update
+            apt-get install -y --no-install-recommends pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
+
+            # Cross-compilation toolchain for musl/aarch64
+            if [ "${{ matrix.abi }}" = "musl" ] && [ "${{ matrix.arch }}" = "aarch64" ]; then
+              wget -qO- "https://github.com/napi-rs/napi-rs/releases/download/linux-musl-cross%4010/aarch64-linux-musl-cross.tgz" | tar xz -C /
+              export PATH="/aarch64-linux-musl-cross/bin:$PATH"
+              # -fuse-ld=lld makes gcc look for 'ld.lld' in its toolchain bin dir.
+              # Create the symlink so the cross-compiler finds host lld.
+              ln -sf /usr/bin/lld /aarch64-linux-musl-cross/aarch64-linux-musl/bin/ld.lld
+            fi
+
+            # Set per-target compiler from matrix vars (CC_<target>, CXX_<target>, CFLAGS_<target>)
+            TARGET_US=$(echo "${{ matrix.target }}" | tr '-' '_')
+            unset "CC_${TARGET_US}"
+            if [ -n "${{ matrix.cc }}" ]; then export "CC_${TARGET_US}=${{ matrix.cc }}"; fi
+            if [ -n "${{ matrix.cxx }}" ]; then export "CXX_${TARGET_US}=${{ matrix.cxx }}"; fi
+            if [ -n "${{ matrix.cflags }}" ]; then export "CFLAGS_${TARGET_US}=${{ matrix.cflags }}"; fi
+
+            # aarch64 needs larger page size for jemalloc
+            if [ "${{ matrix.arch }}" = "aarch64" ]; then
+              export JEMALLOC_SYS_WITH_LG_PAGE=16
+            fi
+
+            rustup show
+            rustup target add ${{ matrix.target }}
+            npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
+            cd packages/next-swc
+            npm run ${{ matrix.build_task }} -- --target ${{ matrix.target }}
+            llvm-strip -x native/next-swc.*.node
+            ${{ matrix.verify_cmd }}
         run: |
           docker run -v "/var/run/docker.sock":"/var/run/docker.sock" \
             -e CI -e RUST_BACKTRACE -e RUSTFLAGS -e NAPI_CLI_VERSION -e CARGO_TERM_COLOR \
@@ -397,16 +332,19 @@ jobs:
             -v ${{ github.workspace }}:/build \
             -w /build \
             --entrypoint=bash \
-            ${{ matrix.settings.docker }} \
-            -xeo pipefail -c "$DOCKER_CMD" # these args are passed to the entrypoint (bash)
+            ${{ matrix.docker }} \
+            -xeo pipefail -c "$BUILD_SCRIPT" # these args are passed to the entrypoint (bash)
 
       - name: cache build
-        if: ${{ matrix.settings.docker && steps.build-exists.outputs.BUILD_EXISTS == 'no' }}
-        run: pnpm dlx turbo@${TURBO_VERSION} run cache-build-native --force -- ${{ matrix.settings.target }}
+        if: ${{ matrix.docker && steps.build-exists.outputs.BUILD_EXISTS == 'no' }}
+        run: pnpm dlx turbo@${TURBO_VERSION} run cache-build-native --force -- ${{ matrix.target }}
 
       - name: 'Build'
-        run: ${{ matrix.settings.build }}
-        if: ${{ !matrix.settings.docker }}
+        if: ${{ !matrix.docker }}
+        run: |
+          npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
+          pnpm dlx turbo@${TURBO_VERSION} run ${{ matrix.build_task }} ${TURBO_ARGS} -- --target ${{ matrix.target }}
+          strip -x packages/next-swc/native/next-swc.*.node
 
       - name: 'check build cache status'
         id: check-did-build
@@ -427,26 +365,26 @@ jobs:
             export FILENAME=${FILENAME%.node}
             export BYTESIZE=$(wc -c < $filename | xargs)
             echo "Reporting $FILENAME:$BYTESIZE for Turbopack bytesize"
-            echo "turbopack.bytesize.$FILENAME:$BYTESIZE" > ./turbopack-bin-size/${{ matrix.settings.target }}
+            echo "turbopack.bytesize.$FILENAME:$BYTESIZE" > ./turbopack-bin-size/${{ matrix.target }}
           done
 
       - name: Upload turbopack bytesize artifact
         if: ${{ steps.check-did-build.outputs.DID_BUILD == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: turbopack-bytesize-${{ matrix.settings.target }}
+          name: turbopack-bytesize-${{ matrix.target }}
           path: turbopack-bin-size/*
 
       - name: Upload swc artifact
         uses: actions/upload-artifact@v4
         with:
-          name: next-swc-binaries-${{ matrix.settings.target }}
+          name: next-swc-binaries-${{ matrix.target }}
           path: packages/next-swc/native/next-swc.*.node
 
       - name: Upload turbo summary artifact
         uses: actions/upload-artifact@v4
         with:
-          name: turbo-run-summary-${{ matrix.settings.target }}
+          name: turbo-run-summary-${{ matrix.target }}
           path: .turbo/runs
 
   build-wasm:
