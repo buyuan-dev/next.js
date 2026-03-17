@@ -71,9 +71,6 @@ pub async fn get_app_route_entry(
         .unwrap_or("\"\"");
 
     // Load the file from the next.js codebase.
-    // `getUserland` returns the user route entry. In dev it's called at request
-    // time for HMR
-    let userland_getter = format!("() => require(\"{}\")", inner);
     let virtual_source = load_next_js_template(
         "app-route.js",
         project_root.clone(),
@@ -86,10 +83,7 @@ pub async fn get_app_route_entry(
             ("VAR_DEFINITION_BUNDLE_PATH", ""),
             ("VAR_RESOLVED_PAGE_PATH", &path.value_to_string().await?),
         ],
-        [
-            ("nextConfigOutput", output_type),
-            ("__next_app_require__", &userland_getter),
-        ],
+        [("nextConfigOutput", output_type)],
         [],
     )
     .await?;
