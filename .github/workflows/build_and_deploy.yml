@@ -130,8 +130,7 @@ jobs:
           path: ./*
           key: ${{ github.sha }}-${{ github.run_number }}-${{ github.run_attempt}}
 
-  # Generate the build matrix for native binaries using mmm-matrix.
-  # Matrix dimensions: os (mac/windows/linux), arch (x86_64/aarch64), variant (gnu/musl, linux-only).
+  # Generate the build matrix for native binaries.
   # For automated-preview, only build linux/x86_64/gnu (the target we run automated tests against).
   generate-native-matrix:
     if: ${{ needs.deploy-target.outputs.value != 'skipped' }}
@@ -150,46 +149,46 @@ jobs:
             $if: "config.deployTarget != 'automated-preview' || (this.target == 'x86_64-unknown-linux-gnu')"
             target:
               $dynamic: "`${this.arch}-${this.vendor}-${this.sys}${this.abi ? '-' + this.abi : ''}`"
+            build_task: build-native-release
             os:
               mac:
                 host: "['self-hosted', 'macos', 'arm64']"
-                build_task: build-native-release
                 arch: [x86_64, aarch64]
                 vendor: apple
                 sys: darwin
               windows:
                 host: "['self-hosted', 'windows', 'x64']"
-                build_task: build-native-release
                 vendor: pc
                 sys: windows
+                abi: msvc
                 arch:
-                  - x86_64
-                  - $value: aarch64
+                  x86_64: {}
+                  aarch64:
                     build_task: build-native-no-plugin-release
               linux:
                 host: "['self-hosted', 'linux', 'x64', 'metal']"
-                build_task: build-native-release
-                arch: [x86_64, aarch64]
                 vendor: unknown
                 sys: linux
                 abi:
                   gnu:
                     verify_cmd: "objdump -T native/next-swc.*.node | grep GLIBC_"
                     extra_apt_packages: "xz-utils"
-                    docker:
-                      $dynamic: "`ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-${this.arch === 'x86_64' ? 'x64' : 'aarch64'}`"
-                    cc:
-                      $dynamic: "this.arch === 'aarch64' ? '/usr/bin/clang' : ''"
-                    cflags:
-                      $dynamic: "this.arch === 'aarch64' ? '--target=aarch64-unknown-linux-gnu --sysroot=/usr/aarch64-unknown-linux-gnu' : ''"
+                    arch:
+                      x86_64:
+                        docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-x64
+                      aarch64:
+                        docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:stable-2023-09-17-aarch64
+                        cc: '/usr/bin/clang'
+                        cflags: '--target=aarch64-unknown-linux-gnu --sysroot=/usr/aarch64-unknown-linux-gnu'
                   musl:
                     docker: "ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian"
-                    extra_apt_packages:
-                      $dynamic: "this.arch === 'x86_64' ? 'musl-tools musl-dev' : ''"
-                    cc:
-                      $dynamic: "this.arch === 'x86_64' ? 'musl-gcc' : 'aarch64-linux-musl-gcc'"
-                    cxx:
-                      $dynamic: "this.arch === 'aarch64' ? 'aarch64-linux-musl-g++' : ''"
+                    arch:
+                      x86_64:
+                        extra_apt_packages: musl-tools musl-dev
+                        cc: musl-gcc
+                      aarch64:
+                        cc: aarch64-linux-musl-gcc
+                        cxx: aarch64-linux-musl-g++
 
   # Build binaries for publishing
   build-native:
@@ -292,7 +291,7 @@ jobs:
             unset LDFLAGS CFLAGS CXXFLAGS C_INCLUDE_PATH CC CXX TARGET_CC
 
             apt-get update
-            apt-get install -y --no-install-recommends pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
+            apt-get install -y pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
 
             # Cross-compilation toolchain for musl/aarch64
             if [ "${{ matrix.abi }}" = "musl" ] && [ "${{ matrix.arch }}" = "aarch64" ]; then
