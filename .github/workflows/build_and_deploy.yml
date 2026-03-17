@@ -253,12 +253,16 @@ jobs:
       - name: normalize versions
         run: node scripts/normalize-version-bump.js
 
-      - name: Cache on ${{ github.ref_name }}
-        uses: ijjk/rust-cache@turbo-cache-v1.0.9
+      - name: Cache cargo registry and git
+        uses: actions/cache@v5
         with:
-          save-if: 'true'
-          cache-provider: 'turbo'
-          shared-key: build-${{ matrix.target }}-${{ hashFiles('.cargo/config.toml') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock', '.cargo/config.toml') }}
+          restore-keys: |
+            cargo-${{ matrix.target }}-
 
       - name: Set RUSTFLAGS for docker builds
         if: ${{ matrix.docker }}
