@@ -243,7 +243,9 @@ jobs:
           corepack enable
 
       # we always want to run this to set environment variables
+      # (skip for docker builds - rust is already in the image)
       - name: Install Rust
+        if: ${{ !matrix.docker }}
         uses: ./.github/actions/setup-rust
         with:
           targets: ${{ matrix.target }}
@@ -293,7 +295,7 @@ jobs:
             fi
 
             apt-get update
-            apt-get install -y pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
+            apt-get install -y --no-install-recommends pkg-config dav1d libdav1d-dev ${{ matrix.extra_apt_packages }}
 
             # Cross-compilation toolchain for musl/aarch64
             if [ "${{ matrix.abi }}" = "musl" ] && [ "${{ matrix.arch }}" = "aarch64" ]; then
@@ -345,7 +347,9 @@ jobs:
         run: |
           npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
           pnpm dlx turbo@${TURBO_VERSION} run ${{ matrix.build_task }} ${TURBO_ARGS} -- --target ${{ matrix.target }}
-          strip -x packages/next-swc/native/next-swc.*.node
+          if [ "${{ matrix.os }}" != "windows" ]; then
+            strip -x packages/next-swc/native/next-swc.*.node
+          fi
 
       - name: 'check build cache status'
         id: check-did-build
