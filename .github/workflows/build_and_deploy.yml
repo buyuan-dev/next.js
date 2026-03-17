@@ -212,19 +212,6 @@ jobs:
     runs-on: ${{ fromJSON(matrix.host) }}
     timeout-minutes: 45
     steps:
-      # https://github.com/actions/virtual-environments/issues/1187
-      - name: tune linux network
-        run: sudo ethtool -K eth0 tx off rx off
-        if: ${{ matrix.host == 'ubuntu-latest' }}
-      - name: tune linux network
-        run: sudo ethtool -K eth0 tx off rx off
-        if: ${{ matrix.host == 'ubuntu-latest' }}
-      - name: tune windows network
-        run: Disable-NetAdapterChecksumOffload -Name * -TcpIPv4 -UdpIPv4 -TcpIPv6 -UdpIPv6
-        if: ${{ matrix.host == 'windows-latest' }}
-      - name: tune mac network
-        run: sudo sysctl -w net.link.generic.system.hwcksum_tx=0 && sudo sysctl -w net.link.generic.system.hwcksum_rx=0
-        if: ${{ matrix.host == 'macos-latest' }}
       # Enable long paths on Windows to avoid MAX_PATH (260 char) errors
       # with deeply nested node_modules/.pnpm paths
       - name: Enable git long paths
@@ -263,7 +250,7 @@ jobs:
         run: node scripts/normalize-version-bump.js
 
       - name: Cache on ${{ github.ref_name }}
-        if: ${{ matrix.os != 'windows' }}
+        if: ${{ !matrix.docker }}
         uses: ijjk/rust-cache@turbo-cache-v1.0.9
         with:
           save-if: "true"
@@ -356,6 +343,11 @@ jobs:
       - name: "Build"
         if: ${{ !matrix.docker }}
         run: |
+          echo "Host arch: $(uname -m)"
+          echo "Node arch: $(node -e 'console.log(process.arch)')"
+          echo "Node binary: $(file $(which node))"
+          echo "Rustc binary: $(file $(which rustc) || echo 'not found')"
+          rustc --version --verbose || true
           node -v
           npm i -g "@napi-rs/cli@${NAPI_CLI_VERSION}"
           pnpm dlx turbo@${TURBO_VERSION} run ${{ matrix.build_task }} ${TURBO_ARGS} -- --target ${{ matrix.target }}
