@@ -207,7 +207,7 @@ jobs:
         include: ${{ fromJSON(needs.generate-native-matrix.outputs.matrix) }}
 
     name: stable - ${{ matrix.target }} - node@16
-    runs-on: fromJSON(${{ matrix.host }})
+    runs-on: ${{ fromJSON(matrix.host) }}
     timeout-minutes: 45
     steps:
       # https://github.com/actions/virtual-environments/issues/1187
